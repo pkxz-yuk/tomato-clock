@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tomato Clock - Pomodoro Timer</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #F7F2EC;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        .container {
+            text-align: center;
+            background: #F7F2EC;
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.08);
+        }
+        h1 {
+            color: #6F656E;
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+        .tomato-icon { font-size: 4rem; margin-bottom: 10px; }
+        .mode-buttons {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 30px;
+        }
+        .mode-btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 25px;
+            background: #EAD8D0;
+            color: #6F656E;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .mode-btn.active, .mode-btn:hover {
+            background: #C56A6A;
+            color: white;
+        }
+        .timer {
+            font-size: 4.5rem;
+            font-weight: bold;
+            color: #6F656E;
+            font-variant-numeric: tabular-nums;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            margin-top: 20px;
+        }
+        .btn {
+            padding: 15px 40px;
+            border: none;
+            border-radius: 30px;
+            font-size: 1.2rem;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .btn:hover { transform: scale(1.05); }
+        .btn-start {
+            background: #C56A6A;
+            color: white;
+            box-shadow: 0 4px 15px rgba(197,106,106,0.3);
+        }
+        .btn-reset {
+            background: #EAD8D0;
+            color: #6F656E;
+        }
+        .sessions {
+            color: #B0A6A4;
+            margin-top: 20px;
+            font-size: 1.1rem;
+        }
+        .progress-ring {
+            margin: 0 auto 10px;
+            width: 400px;
+            height: 400px;
+            position: relative;
+        }
+        .progress-ring svg {
+            transform: rotate(-90deg);
+        }
+        .progress-ring circle {
+            fill: none;
+            stroke-width: 8;
+        }
+        .progress-ring .bg { stroke: #EAD8D0; }
+        .progress-ring .fg {
+            stroke: #C56A6A;
+            stroke-linecap: round;
+            transition: stroke-dashoffset 1s linear;
+        }
+        .notification {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: white;
+            color: #C56A6A;
+            padding: 15px 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+            transform: translateX(400px);
+            transition: transform 0.4s ease;
+            z-index: 100;
+        }
+        .notification.show { transform: translateX(0); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="tomato-icon">🍅</div>
+        <h1>Tomato Clock</h1>
+
+        <div class="mode-buttons">
+            <button class="mode-btn active" data-mode="work">Work (25m)</button>
+            <button class="mode-btn" data-mode="short">Short Break (5m)</button>
+            <button class="mode-btn" data-mode="long">Long Break (15m)</button>
+        </div>
+
+        <div class="progress-ring">
+            <svg width="400" height="400">
+                <circle class="bg" cx="200" cy="200" r="185"/>
+                <circle class="fg" cx="200" cy="200" r="185"/>
+            </svg>
+            <div class="timer">25:00</div>
+        </div>
+
+        <div class="controls">
+            <button class="btn btn-start" id="startBtn">Start</button>
+            <button class="btn btn-reset" id="resetBtn">Reset</button>
+        </div>
+
+        <div class="sessions">Sessions completed: <span id="sessionCount">0</span></div>
+    </div>
+
+    <div class="notification" id="notification"></div>
+
+    <script>
+        const RING_RADIUS = 185;
+        const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+        const TIMER = { work: 25 * 60, short: 5 * 60, long: 15 * 60 };
+
+        let currentMode = 'work';
+        let timeLeft = TIMER.work;
+        let totalTime = TIMER.work;
+        let isRunning = false;
+        let interval = null;
+        let startTime = null;
+        let sessions = 0;
+        let notifTimeout = null;
+
+        const timerEl = document.querySelector('.timer');
+        const startBtn = document.getElementById('startBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const sessionCount = document.getElementById('sessionCount');
+        const modeBtns = document.querySelectorAll('.mode-btn');
+        const fgCircle = document.querySelector('.fg');
+        const notifEl = document.getElementById('notification');
+
+        // Single source of truth for circle geometry
+        fgCircle.style.strokeDasharray = CIRCUMFERENCE;
+        fgCircle.style.strokeDashoffset = 0;
+
+        function updateDisplay() {
+            const min = Math.floor(timeLeft / 60);
+            const sec = timeLeft % 60;
+            timerEl.textContent = `${String(min).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+            fgCircle.style.strokeDashoffset = CIRCUMFERENCE * (1 - timeLeft / totalTime);
+        }
+
+        function updateButtonLabel(label) {
+            startBtn.textContent = label;
+        }
+
+        function stopTimer() {
+            clearInterval(interval);
+            interval = null;
+            isRunning = false;
+            updateButtonLabel('Start');
+        }
+
+        function startTimer() {
+            if (isRunning) {
+                clearInterval(interval);
+                interval = null;
+                isRunning = false;
+                updateButtonLabel('Resume');
+                return;
+            }
+
+            // Request notification permission on first user interaction
+            if ('Notification' in window && Notification.permission === 'default') {
+                Notification.requestPermission();
+            }
+
+            isRunning = true;
+            startTime = Date.now();
+            const remaining = timeLeft;
+            updateButtonLabel('Pause');
+
+            interval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - startTime) / 1000);
+                timeLeft = Math.max(0, remaining - elapsed);
+                updateDisplay();
+
+                if (timeLeft <= 0) {
+                    stopTimer();
+
+                    if (currentMode === 'work') {
+                        sessions++;
+                        sessionCount.textContent = sessions;
+                        showNotification('🍅 Pomodoro complete. Time for a break.');
+                        setMode(sessions % 4 === 0 ? 'long' : 'short');
+                    } else {
+                        showNotification('☕ Break ended. Ready to focus.');
+                        setMode('work');
+                    }
+                }
+            }, 200);
+        }
+
+        function setMode(mode) {
+            clearInterval(interval);
+            interval = null;
+            isRunning = false;
+
+            currentMode = mode;
+            timeLeft = TIMER[mode];
+            totalTime = TIMER[mode];
+
+            modeBtns.forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.mode === mode);
+            });
+
+            updateButtonLabel('Start');
+            updateDisplay();
+        }
+
+        function showNotification(msg) {
+            clearTimeout(notifTimeout);
+            notifEl.textContent = msg;
+            notifEl.classList.add('show');
+            notifTimeout = setTimeout(() => notifEl.classList.remove('show'), 3000);
+
+            if (Notification.permission === 'granted') {
+                new Notification('Tomato Clock', { body: msg });
+            }
+        }
+
+        startBtn.addEventListener('click', startTimer);
+        resetBtn.addEventListener('click', () => setMode(currentMode));
+        modeBtns.forEach(btn => {
+            btn.addEventListener('click', () => setMode(btn.dataset.mode));
+        });
+
+        updateDisplay();
+    </script>
+</body>
+</html>
